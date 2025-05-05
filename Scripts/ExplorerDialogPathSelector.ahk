@@ -9,16 +9,24 @@
 
 ; Set to false if you want to to not have the script automatically create an instance of the class when it is included, if you want to call the constructor manually.
 ;       You would call the class constructor manually and can pass a SystemTraySettings object to the constructor if you want to customize that.
-autoCreateInstance := true 
+autoCreateInstance := false
 
 ; ---------------------------------------------------------------------------------------------------
 
 #Requires AutoHotkey v2.0
 #SingleInstance force
-SetWorkingDir(A_ScriptDir)
+SplitPath(A_LineFile,, &lineDir)
+SetWorkingDir(lineDir)
 ; Set the path to the RemoteTreeView class file as necessary. Here it is up one directory then in the Lib folder. Necessary to navigate legacy folder dialogs.
 ; Can be acquired from: https://github.com/ThioJoe/AHK-RemoteTreeView-V2/blob/main/RemoteTreeView.ahk
-#Include "..\Lib\RemoteTreeView.ahk"
+#Include '%A_Appdata%\tomshi\lib'
+#Include Other\ThioJoe\Lib\RemoteTreeView.ahk
+#Include Classes\winGet.ahk
+#Include Classes\ptf.ahk
+#Include Classes\switchTo.ahk
+#Include Classes\Settings.ahk
+#Include Classes\clip.ahk
+#Include Functions\delaySI.ahk
 
 ; ------------------------------------------ INITIALIZATION ----------------------------------------------------
 
@@ -84,10 +92,11 @@ class ExplorerDialogPathSelector {
     ShowPathSelectorHelpWindow_Bound := this.ShowPathSelectorHelpWindow.Bind(this)
 
     ; Set constants. Doing this outside constructor or else it won't work.
-    static windowClassesPattern := "^(?i:#32770|ConsoleWindowClass|SunAwtDialog)$"
+    ; CabinetWClass (Explorer) and File Pilot added so the menu can also be used to navigate those windows
+    static windowClassesPattern := "^(?i:#32770|ConsoleWindowClass|SunAwtDialog|CabinetWClass|File Pilot)$"
 
     ;@region Constructor
-    __New(settingsObject :=  ExplorerDialogPathSelector.Settings(), systemTraySettingsObject := ExplorerDialogPathSelector.SystemTraySettings(), dontLoadSettingsFile := false, setAsMainInstance := unset) {     
+    __New(settingsObject :=  ExplorerDialogPathSelector.Settings(), systemTraySettingsObject := ExplorerDialogPathSelector.SystemTraySettings(), dontLoadSettingsFile := false, setAsMainInstance := unset) {
 
         ; Set this same as the static property so it can be used in instance methods
         this.windowClassesPattern := ExplorerDialogPathSelector.windowClassesPattern
@@ -111,6 +120,8 @@ class ExplorerDialogPathSelector {
             "ExplorerDialogPathSelector-Settings.ini", ; Name of the settings file
             "Explorer-Dialog-Path-Selector"            ; Name of the folder in AppData where the settings file will be stored
         )
+        this.g_pth_SettingsFile.filePath := ptf.lib "\Other\ThioJoe\ExplorerDialogPathSelector-Settings.ini"
+        this.g_pth_SettingsFile.directoryPath := ptf.lib "\Other\ThioJoe\"
 
         ; ---------- Conditional Default Settings ----------
         ; Check for the existence of the hard coded default Directory Opus exe path and disable Directory Opus integration if it doesn't exist
@@ -139,8 +150,11 @@ class ExplorerDialogPathSelector {
                 }
             }
         }
+        ; A hotkey passed in by the caller takes priority over the settings file
+        if (settingsObject.dialogMenuHotkey != this.DefaultSettings.dialogMenuHotkey)
+            this.g_pth_Settings.dialogMenuHotkey := settingsObject.dialogMenuHotkey
         ; ----------------------------------------------------------
-        
+
         ; ----- Special handling for certain settings -----
         ; For UI Access, always disable if not running standalone
         if !this.ThisScriptRunningStandalone() or A_IsCompiled {
@@ -155,7 +169,7 @@ class ExplorerDialogPathSelector {
         }
         ; --------------------------------------------------------
 
-        
+
         ; Set instance for whether last hotkey was set with HotIf context
         this.previousHotkeySetWithHotIf := this.g_pth_Settings.useHotIfPreDetection
 
@@ -167,11 +181,11 @@ class ExplorerDialogPathSelector {
         ; If setAsMainInstance is explicitly true, set this instance as the main instance
         if (IsSet(setAsMainInstance) && setAsMainInstance == true) {
             global EDPS := this
-        ; If there is no primary instance yet, set this instance as the main instance, unless setAsMainInstance is explicitly false. 
-        } else if (!IsSet(EDPS) && (!IsSet(setAsMainInstance) || (IsSet(setAsMainInstance) && setAsMainInstance != false))) { 
+        ; If there is no primary instance yet, set this instance as the main instance, unless setAsMainInstance is explicitly false.
+        } else if (!IsSet(EDPS) && (!IsSet(setAsMainInstance) || (IsSet(setAsMainInstance) && setAsMainInstance != false))) {
             global EDPS := this
         ; If there is already a primary instance, only set this instance as the main instance if setAsMainInstance is explicitly true
-        } else if (IsSet(EDPS) && (IsSet(setAsMainInstance) && setAsMainInstance == true)) { 
+        } else if (IsSet(EDPS) && (IsSet(setAsMainInstance) && setAsMainInstance == true)) {
             global EDPS := this
         }
         ; If setAsMainInstance is false, do not set the global EDPS variable to this instance of the class
@@ -217,7 +231,7 @@ class ExplorerDialogPathSelector {
         ; Settings appearing in the settings file only, not in the GUI
         maxMenuLength := 120             ; Maximum length of menu items. The true max is MAX_PATH, but thats really long so this is a reasonable limit
         hideTrayIcon := false            ; Whether to hide the tray icon or not
-        expandFaveEnvVariables := true   ; Wether to expand environment variables (such as %USERPROFILE%) from favorites when displaying them in the menu 
+        expandFaveEnvVariables := true   ; Wether to expand environment variables (such as %USERPROFILE%) from favorites when displaying them in the menu
     }
 
     class SystemTraySettings {
@@ -260,17 +274,17 @@ class ExplorerDialogPathSelector {
 
         ; ; If the new hotkey is the same as before, return. Otherwise it will disable itself and re-enable itself unnecessarily
         ; ; By now newHotkey should have a value either from being set or from the settings
-        ; if (newHotkey = "") or (newHotkey = previousHotkeyString)
-        ;     return
+        if (newHotkey = "") or (newHotkey = previousHotkeyString)
+            return
 
         ; First we'll disable the previous hotkey if it exists
         ; To do this correctly, we'll need to enter the same HotIf context that was used when setting the hotkey
-        ; Since I'm not aware of any way to check the current HotIf context of a hotkey, we'll do both possibilities here to be safe. 
+        ; Since I'm not aware of any way to check the current HotIf context of a hotkey, we'll do both possibilities here to be safe.
         ; But we'll need to use try/catch because if the hotkey wasn't set in that context, it will error out
         if (previousHotkeyString != "") {
             local inContextError := ""
             local noContextError := ""
-           
+
             if (this.previousHotkeySetWithHotIf) {
                 ; Disable if was in HotIf context
                 try {
@@ -848,6 +862,7 @@ class ExplorerDialogPathSelector {
     ;@region Build Menu
     ; Display the menu
     DisplayDialogPathMenu(thisHotkey) { ; Called via the Hotkey function, so it must accept the hotkey as its first parameter
+
         ; ------------------------- LOCAL FUNCTIONS -------------------------
         ProcessCLSIDPaths(clsidInputPath) {
             returnObj := {displayText: "", clsidNewPath: ""}
@@ -862,7 +877,7 @@ class ExplorerDialogPathSelector {
                 if (SubStr(clsidInputPath, -11) = ".library-ms") {
                     ; Remove the ".library-ms" extension or else it won't work when navigating
                     clsidNewPath := SubStr(clsidInputPath, 1, -11)
-                    
+
                     ; If there are CLSIDs in the path, convert them to folder names to show full context instead of just showing the final CLSID folder name
                     ; Example: "::{031E4825-7B94-4DC3-B131-E946B44C8DD5}\Music" -> "Libraries\Music"
                     ;     And show Libraries\Music instead of just Music
@@ -904,8 +919,8 @@ class ExplorerDialogPathSelector {
         }
 
         /**
-         * @param windowHwnd 
-         * @returns {String} 
+         * @param windowHwnd
+         * @returns {String}
          */
         GetDialogFilterComboBoxText(windowHwnd) {
             controls := WinGetControls(windowHwnd)
@@ -928,7 +943,7 @@ class ExplorerDialogPathSelector {
             boldSansSerifStartUpper := 0x1D5D4
             boldSansSerifStartLower := 0x1D5EE
             boldSansSerifNumbers := 0x1D7EC
-        
+
             Loop len {
                 char := SubStr(inputText, A_Index, 1)
                 charCode := Ord(char)
@@ -997,21 +1012,21 @@ class ExplorerDialogPathSelector {
 
             ; Insert the menu item attached to the callback with parameters that will execute if that particular menu item is clicked
             ; The first 3 parameters of the callback are automatically provided by the Insert method, then we add additional parameters we'll need
-            ; For some reason when refactoring the code so everything is in a class, binding the Navigate function stopped working right. 
+            ; For some reason when refactoring the code so everything is in a class, binding the Navigate function stopped working right.
             ;       It was no longer passing the name of the menu item as the first parameter to Navigate().
             ;       But this instead where we use fat-arrow syntax to pass the parameters works for some reason
             ;           This is probably better anyway since it makes it easier to see what parameters are being passed
             ;       So basically for the callback, we create a temporary wrapper function that calls the Navigate function with the parameters we want
             ;           And apparently this doesn't have issues with classes / this references like the other way did
             menuObj.Insert(unset, text, (iName, iPos, mObj) => this.Navigate(iName, iPos, mObj, pathStr, windowClass, windowID))
-            
+
             currentMenuNum++
 
             if (!IsSet(path)) { ; It's a header because it's just text
                 menuObj.Disable(currentMenuNum "&")
                 return
             }
-            
+
             if (IsSet(iconPath) and iconPath and IsSet(iconIndex) and iconIndex) {
                 menuObj.SetIcon(currentMenuNum "&", iconPath, iconIndex)
             }
@@ -1041,8 +1056,9 @@ class ExplorerDialogPathSelector {
 
         ; Detect the window under the mouse cursor
         windowID := 0
+        mouseControl := "" ; ClassNN of the control under the mouse
         try {
-            MouseGetPos(unset, unset, &windowID)
+            MouseGetPos(unset, unset, &windowID, &mouseControl)
             windowClass := WinGetClass("ahk_id " windowID)
             windowHwnd := WinExist("ahk_id " windowID)
             windowExe := WinGetProcessName("ahk_id " windowID)
@@ -1051,7 +1067,7 @@ class ExplorerDialogPathSelector {
             OutputDebug("Error getting window info. Will Try again in 25ms: " err.Message)
             Sleep(25)
             try {
-                MouseGetPos(unset, unset, &windowID)
+                MouseGetPos(unset, unset, &windowID, &mouseControl)
                 windowClass := WinGetClass("ahk_id " windowID)
                 windowHwnd := WinExist("ahk_id " windowID)
                 windowExe := WinGetProcessName("ahk_id " windowID)
@@ -1083,12 +1099,15 @@ class ExplorerDialogPathSelector {
         }
 
         ; Don't display menu unless it's a dialog or console window
-        if !(windowClass ~= this.windowClassesPattern) {
+        ; For Explorer windows (or Explorer-owned dialogs) only continue if the mouse is over the file list (DirectUIHWND)
+        if !(windowClass ~= this.windowClassesPattern) ||
+            (((windowClass = "CabinetWClass" || windowClass = "#32770") && windowExe = "explorer.exe") && !InStr(mouseControl, "DirectUIHWND", true)) {
             if (debugMode) {
                 tooltipText := "Window class does not match expected. Detected: " windowClass
-                if (windowClass = "CabinetWClass") {
-                    tooltipText .= "`n`nIs this a regular Windows Explorer window? This tool is only meant for 'Save As' and 'Open' type windows."
-                }
+                ; (Disabled) Explorer windows are now supported, so this hint no longer applies
+                ; if (windowClass = "CabinetWClass") {
+                ;     tooltipText .= "`n`nIs this a regular Windows Explorer window? This tool is only meant for 'Save As' and 'Open' type windows."
+                ; }
                 ToolTip(tooltipText)
                 Sleep(4000)
                 ToolTip()
@@ -1143,7 +1162,7 @@ class ExplorerDialogPathSelector {
                     dialogType := ExplorerDialogPathSelector.DialogType.Open
                 } else if (mainButtonText = this.localstr.saveCmd || InStr(mainButtonText, this.localstr.export)) {
                     dialogType := ExplorerDialogPathSelector.DialogType.Save
-                } else { 
+                } else {
                     ; Try getting the Window title next, to see if it contains Save or Open
                     if (InStr(WinGetTitle("ahk_id " windowID), this.localstr.open) || InStr(WinGetTitle("ahk_id " windowID), this.localstr.import)) {
                         dialogType := ExplorerDialogPathSelector.DialogType.Open
@@ -1162,25 +1181,77 @@ class ExplorerDialogPathSelector {
         hasItems := false
         currentMenuNum := 0 ; Used to keep track of the current menu item number so we can refer to each item by index like "1&" in case of duplicate path entries
 
+        ;// add prem values
+        if WinExist("ahk_exe Adobe Premiere Pro (Beta).exe") || WinExist("ahk_exe Adobe Premiere Pro.exe") {
+            getProj := WinGet.ProjPath()
+            if getProj != false {
+                prPrjPaths := [
+                    WinGet.pathU(getProj.Dir "\.."),                  "Project Root Path", WinGet.pathU(getProj.Dir "\..\audio\sfx"),     "audio\sfx",
+                    WinGet.pathU(getProj.Dir "\..\audio\music"),      "audio\music",       WinGet.pathU(getProj.Dir "\..\videos"),        "videos",
+                    "—", "—",
+                    WinGet.pathU(getProj.Dir "\..\renders\draft"),    "renders\draft",     WinGet.pathU(getProj.Dir "\..\renders\final"), "renders\final",
+                    WinGet.pathU(getProj.Dir "\..\renders\socials"), "renders\socials",
+                    WinGet.pathU(getProj.Dir "\..\timeline renders"), "Timeline Renders"
+                ]
+                InsertMenuItem(CurrentLocations, "Premiere Project", unset, unset, unset, unset) ; Header
+                for i, v in prPrjPaths {
+                    if Mod(i, 2) != 0
+                        continue
+                    currentPath := prPrjPaths.Get(i-1)
+                    if v == "—" {
+                        InsertMenuItem(CurrentLocations, v "   renders", unset, unset, unset, unset) ; Header
+                        continue
+                    }
+                    if DirExist(currentPath)
+                        InsertMenuItem(CurrentLocations, this.g_pth_settings.standardEntryPrefix v, currentPath, ptf.rootDir "\Support Files\Icons\prprj.ico", 1, false)
+                }
+            }
+        }
         ; Add favorite paths if there are any
         if (this.g_pth_Settings.favoritePaths.Length > 0) {
-            InsertMenuItem(CurrentLocations, "Favorites", unset, unset, unset, unset) ; Header
+            InsertMenuItem(CurrentLocations, "Assets", unset, unset, unset, unset) ; Header
             for favoritePath in this.g_pth_Settings.favoritePaths {
+                ; Entries starting with "► " are shown as indented sub-entries, displaying only the final folder name (or the custom display name if one is set)
+                isSubFavorite := false
+                if (SubStr(favoritePath, 1, 2) = "► ") {
+                    isSubFavorite := true
+                    favoritePath := SubStr(favoritePath, 3)
+                }
 
                 ; Users can add double colons before a path to set a custom display name, by putting the name before the double colons, like  "Whatever Name::C:\Users\Blah"
+                hasCustomName := false
                 if (InStr(favoritePath, "::")) {
                     pathStrParts := StrSplit(favoritePath, "::")
                     ; TODO - Make sure to add validation where the user initially sets the custom display name to ensure no more than one set of :: and that the string isn't empty
                     favoritePathDisplay := pathStrParts[1]
                     favoritePath := pathStrParts[2]
+                    hasCustomName := true
                 }
                 else if (this.g_pth_settings.expandFaveEnvVariables and InStr(favoritePath, "%")) ; Expand any environment variables if necessary for display
                     favoritePathDisplay := ExplorerDialogPathSelector.GetExpandedPath(favoritePath)
                 else ; Default to showing full path
                     favoritePathDisplay := favoritePath
 
-                InsertMenuItem(CurrentLocations, this.g_pth_settings.standardEntryPrefix favoritePathDisplay, favoritePath, A_WinDir . "\system32\imageres.dll", "-1024", false) ; Favorite Path
-                hasItems := true
+                if (isSubFavorite) {
+                    if (!hasCustomName)
+                        SplitPath(favoritePath, &favoritePathDisplay) ; Just the final folder name
+                    favoritePathDisplay := A_Space A_Space A_Space "► " favoritePathDisplay
+                }
+
+                ; Only show favorites whose folder actually exists. Expand environment variables first, since DirExist won't do it
+                favoriteDirToCheck := InStr(favoritePath, "%") ? ExplorerDialogPathSelector.GetExpandedPath(favoritePath) : favoritePath
+                if DirExist(favoriteDirToCheck) {
+                    InsertMenuItem(CurrentLocations, this.g_pth_settings.standardEntryPrefix favoritePathDisplay, favoritePath, A_WinDir . "\system32\imageres.dll", "180", false) ; Favorite Path
+                    hasItems := true
+                }
+            }
+            otherDirs := ["W:\work"]
+            for i, v in otherDirs {
+                if DirExist(v) {
+                    if i = 1
+                        InsertMenuItem(CurrentLocations, "Favourites", unset, unset, unset, unset) ; Header
+                    InsertMenuItem(CurrentLocations, this.g_pth_settings.standardEntryPrefix v, v, A_WinDir . "\system32\imageres.dll", "-1024", false) ; Favorite Path
+                }
             }
         }
 
@@ -1266,7 +1337,7 @@ class ExplorerDialogPathSelector {
                         }
                     }
                 }
-            }            
+            }
         }
 
         ; Only get Directory Opus paths if dopusRTPath is set
@@ -1304,13 +1375,13 @@ class ExplorerDialogPathSelector {
             for lister, listerPaths in listersMap {
                 listers.Push(listerPaths)
             }
-            
+
             windowNum := 1
             for listerPaths in listers {
                 ; Add a separator if we had favorites and have Directory Opus paths to show
                 if (hasItems and paths.Length > 0)
                     InsertMenuItem(CurrentLocations, "", unset, unset, unset, unset) ; Separator
-                
+
                 headerText := "Opus Window " windowNum
                 InsertMenuItem(CurrentLocations, headerText, unset, unset, unset, unset) ; Header
 
@@ -1379,7 +1450,7 @@ class ExplorerDialogPathSelector {
             menuText := this.g_pth_Settings.standardEntryPrefix path Chr(0x200B) ; Add zero-with space as a janky way to make the menu item unique so it doesn't overwrite the icon of previous items with same path
             InsertMenuItem(CurrentLocations, menuText, path, A_WinDir . "\system32\imageres.dll", "-5301", false) ; Path (Clipboard)
             hasItems := true
-            
+
         } else if this.g_pth_Settings.alwaysShowClipboardmenuItem = true {
             if (hasItems)
                 InsertMenuItem(CurrentLocations, "", unset, unset, unset) ; Separator
@@ -1391,7 +1462,7 @@ class ExplorerDialogPathSelector {
         }
 
         ; If option is enabled to send current dialog path to explorer, show it
-        if (this.g_pth_Settings.openCurrentPath and windowPath != "") {
+        if (this.g_pth_Settings.openCurrentPath and windowPath != "" and windowClass != "CabinetWClass" and windowClass != "File Pilot") {
             if (hasItems)
                 InsertMenuItem(CurrentLocations, "", unset, unset, unset, unset) ; Separator
 
@@ -1413,7 +1484,7 @@ class ExplorerDialogPathSelector {
             hasItems := true
 
             InsertMenuItem(CurrentLocations, "DEBUG INFO:", unset, unset, unset, unset) ; Header
-            
+
             ; Parent Window Title
             if (parentWindowTitle == "")
                 titleToShow := "[Unknown - Empty String]"
@@ -1443,10 +1514,10 @@ class ExplorerDialogPathSelector {
                 dialogTypeText := "Save Dialog"
             else
                 dialogTypeText := "Unknown"
-            
+
             menuText := "`nDialog Type = " dialogTypeText
             InsertMenuItem(CurrentLocations, menuText, unset, unset, unset, unset)
-            
+
         }
 
         RemoveToolTip() {
@@ -1462,7 +1533,7 @@ class ExplorerDialogPathSelector {
                 ; 3rd param is 'Wait' bool, setting to false allows hotkey to keep working even if menu is open (applies MNS_MODELESS menu style).
                 ; NOTE - Currently setting 'Wait' to true like default because for some reason the menu items aren't clickable when false. Might need to use Dllcall anyway.
                     ; See: https://www.autohotkey.com/docs/alpha/lib/Menu.htm
-                CurrentLocations.Show(unset, unset, true) 
+                CurrentLocations.Show(unset, unset, true)
             } else {
                 CurrentLocations.Show()
             }
@@ -1497,7 +1568,7 @@ class ExplorerDialogPathSelector {
     Navigate(ThisMenuItemName, ThisMenuItemPos, MyMenu, f_path, windowClass, windowID) {
         ; ------------------------- LOCAL FUNCTIONS -------------------------
         NavigateDialog(path, windowHwnd, dialogInfo) {
-            
+
             if (dialogInfo.Type = "ModernDialog") {
                 OutputDebug("`nModern dialog detected. Navigating using address bar.`n")
                 NavigateUsingAddressbar(path, windowHwnd)
@@ -1538,9 +1609,9 @@ class ExplorerDialogPathSelector {
                 OutputDebug("`n`nFolderBrowserDialog detected. Navigating using legacy folder dialog.")
                 this.NavigateLegacyFolderDialog(path, dialogInfo.ControlHwnd)
             }
-            
+
         }
-        
+
         NavigateUsingAddressbar(path, windowHwnd) {
             ; ----------------- Local functions -----------------
             local eachWaitTime := 25
@@ -1560,7 +1631,7 @@ class ExplorerDialogPathSelector {
                         addressBarClassNN := ControlGetClassNN(addressbarHwnd)
                     }
                 }
-                
+
                 if (waitedMs <= 300) {
                     ; Try waiting a bit longer for the address bar to be ready
                     Sleep(eachWaitTime)
@@ -1586,7 +1657,7 @@ class ExplorerDialogPathSelector {
 
             CheckAddressbarReadyAndNavigate() {
                 CheckAddressbarFocused() ; This is recusive and will wait for it to be focused
-                
+
                 if (foundBar = true) {
                     ControlSetText(path, addressBarClassNN, "ahk_id " windowHwnd)
                     WaitForText()
@@ -1706,7 +1777,7 @@ class ExplorerDialogPathSelector {
 
             ; Select the text in the box and delete it because otherwise it appends it
             Sleep(50)
-            Send("^a") 
+            Send("^a")
             Sleep(20)
             Send("{Del}")
             ; Send the path. Add a backslash just in case - the dialog seems to accept it
@@ -1715,9 +1786,24 @@ class ExplorerDialogPathSelector {
             Send("{Enter}")
             Sleep(20)
             ; Remove the text in the box because it doesn't remove it automatically
-            Send("^a") 
+            Send("^a")
             Sleep(20)
             Send("{Delete}")
+            return
+
+        } else if (windowClass = "CabinetWClass") {
+            switchTo.Path(f_path, windowID)
+            return
+
+        } else if (windowClass = "File Pilot") {
+            currentClip := clip.clear()
+            A_Clipboard := f_path "\"
+            if !ClipWait(2) {
+                clip.delayReturn(currentClip)
+                return
+            }
+            delaySI(20, "^p", "^v", "{Enter}")
+            clip.delayReturn(currentClip)
             return
 
         } else { ; Default: #32770 or other compatible dialog
@@ -1925,7 +2011,7 @@ class ExplorerDialogPathSelector {
         ; Bring up conditional favorites GUI - Button
         conditionalFavoritesBtn := settingsGui.AddButton("xp+130 yp+0 w150 h30", "Conditional Favorites")
         conditionalFavoritesBtn.OnEvent("Click", (*) => this.ShowConditionalFavoritesGui())
-        
+
         ; Debug Mode - Checkbox
         debugCheck := settingsGui.AddCheckbox("xm y+15", "Enable Debug Mode")
         debugCheck.Value := this.g_pth_Settings.enableExplorerDialogMenuDebug
@@ -2012,7 +2098,7 @@ class ExplorerDialogPathSelector {
         labelKeepOnTopCheckTooltipText := "Keep this window always on top of other windows.`nGood for keeping it visible while testing settings.`n`n(Note: This checkbox setting is not saved.)"
         ExplorerDialogPathSelector.AddTooltipToControl(hTT, keepOnTopCheck.Hwnd, labelKeepOnTopCheckTooltipText)
 
-        
+
         ; --------- Bottom Buttons ---------- See positioning cheatsheet: https://www.reddit.com/r/AutoHotkey/comments/1968fq0/a_cheatsheet_for_building_guis_using_relative/
         buttonsY := "y+20"
         ; Reset button
@@ -2194,19 +2280,19 @@ class ExplorerDialogPathSelector {
         }
 
         currentRowNum := 0
-        
+
         ; Create the main window
         pathGui := Gui("+Resize +MinSize600x500", "Conditional Favorites Manager")
         pathGui.OnEvent("Size", GuiResize)
         pathGui.SetFont("s10", "Segoe UI")
-        
+
         ; Add ListView to show existing conditions
         pathGui.AddText("w580", "Conditional Favorites Rules:")
         listView := pathGui.AddListView("w580 h200 vConditionsList", ["#", "Condition Type", "Condition Values", "Paths"])
 
         ; Add label to show which is the currently selected entry
         labelActiveSelection := pathGui.AddText("w580", "Currently Editing: [None]")
-        
+
         ; Add buttons for managing entries - Add events separately so we can create a new object variable for each button
         addBtn := pathGui.AddButton("w80", "Add New")
         addBtn.OnEvent("Click", AddEntry)
@@ -2216,10 +2302,10 @@ class ExplorerDialogPathSelector {
         removeBtn.OnEvent("Click", RemoveEntry)
         helpBtn := pathGui.AddButton("x+10 yp w80", "Help")
         helpBtn.OnEvent("Click", this.ShowConditionalFavoritesHelpWindow)
-        
+
         ; Add edit panel (initially disabled)
         grpBox := pathGui.AddGroupBox("xs w580 h220", "Entry Details")
-        
+
         ; Condition Type dropdown
         pathGui.AddText("xp+10 yp+20", "Condition Value Type:")
         typeDropdown := pathGui.AddDropDownList("w200 vConditionType Choose1", dropdownFriendlyArray)
@@ -2227,15 +2313,15 @@ class ExplorerDialogPathSelector {
         ; Condition Type Description text - Shows next to the dropdown
         typeDescription := pathGui.AddText("x+10 yp+10 w150 +Wrap", ExplorerDialogPathSelector.ConditionType.CurrentDialogPath.Description)
         ShowConditionTypeDescription()  ; Show description for the default selected type
-        
+
         ; Condition Values
         conditionValuesLabel := pathGui.AddText("xs+10 yp+40", "Condition Values (one per line):")
         valuesEdit := pathGui.AddEdit("w560 h60 vConditionValues Multi VScroll", "")
-        
+
         ; Paths
         pathsEditLabel := pathGui.AddText("xs+10 y+10", "Paths to show when any of the condition values match (one per line):")
         pathsEdit := pathGui.AddEdit("w560 h60 vPaths Multi VScroll", "")
-        
+
         ; Main buttons
         saveBtn := pathGui.AddButton("xs yp+15 w80", "Save")
         saveBtn.OnEvent("Click", SaveAndClose)
@@ -2243,7 +2329,7 @@ class ExplorerDialogPathSelector {
         cancelBtn.OnEvent("Click", (*) => pathGui.Destroy())
         applyBtn := pathGui.AddButton("x+10 yp w80", "Apply")
         applyBtn.OnEvent("Click", ValidateAndApplyEntry)
-            
+
         ; Initially disable edit panel controls
         EnableDisableEditPanel(false, -1)
         local isEditing := false
@@ -2263,7 +2349,7 @@ class ExplorerDialogPathSelector {
         initialHeight := grpBoxY + grpBoxHeight + 75
 
         PopulateListView()
-        
+
         ; Show the GUI
         pathGui.Show("w" initialWindowWidth " h" initialHeight)
 
@@ -2307,7 +2393,7 @@ class ExplorerDialogPathSelector {
                 else if (IsSet(rowToSelect) and (rowToSelect = entry.Index))
                     listView.Add("Select", entry.Index, entry.ConditionTypeName, valueString, pathString)
                 else
-                    listView.Add(unset, entry.Index, entry.ConditionTypeName, valueString, pathString)                
+                    listView.Add(unset, entry.Index, entry.ConditionTypeName, valueString, pathString)
             }
 
             ; Set column widths
@@ -2349,7 +2435,7 @@ class ExplorerDialogPathSelector {
             }
             return ""
         }
-        
+
         /**
          * Enable or disable the edit panel.
          * @overload
@@ -2360,7 +2446,7 @@ class ExplorerDialogPathSelector {
          * Enable or disable the edit panel.
          * @overload
          * @param {false} enable False to disable the edit panel.
-         * @param {-1} numToEdit When 
+         * @param {-1} numToEdit When
          */
         EnableDisableEditPanel(enable, numToEdit) {
             typeDropdown.Enabled := enable
@@ -2388,9 +2474,9 @@ class ExplorerDialogPathSelector {
                 labelActiveSelection.SetFont("cDefault") ; The above is supposed to reset the color too but it doesn't so we do it like this
 
                 listView.Enabled := true
-            } 
+            }
         }
-   
+
         ; Handle adding new entry
         AddEntry(*) {
             typeDropdown.Value := ConditionTypeIndexDict[ExplorerDialogPathSelector.ConditionType.DialogOwnerExe.StringID] ; Initial default but can be changed by user
@@ -2407,10 +2493,10 @@ class ExplorerDialogPathSelector {
             pendingConditionalFavorites.Push(entry)
             ; Add new entry to ListView
             PopulateListView(-1)
-            ; Update the current 
+            ; Update the current
             EnableDisableEditPanel(true, entry.Index)
         }
-        
+
         ; Handle editing selected entry
         EditOrCancelEditEntry(*) {
             currentRowNum := listView.GetNext()
@@ -2431,7 +2517,7 @@ class ExplorerDialogPathSelector {
                 EnableDisableEditPanel(true, entry.Index)
             }
         }
-        
+
         ; Handle removing selected entry
         RemoveEntry(*) {
             if (row := listView.GetNext()) {
@@ -2464,14 +2550,14 @@ class ExplorerDialogPathSelector {
                         return
                     }
                 }
-                
+
                 ; Validate paths
                 for path in entry.Paths {
                     if (!this.ValidateFavoritesPathLine(path)) {
                         return
                     }
                 }
-                
+
                 ; Add to array if both values and paths are provided
                 if (entry.ConditionValues.Length > 0 && entry.Paths.Length > 0) {
                     pendingConditionalFavorites[currentlyEditedRow] := entry
@@ -2484,7 +2570,7 @@ class ExplorerDialogPathSelector {
                 EnableDisableEditPanel(false, -1)
             }
         }
-    
+
         SaveAndClose(*) {
             ; If any entry is being edited, apply it
             if (currentlyEditedRow != -1) {
@@ -2506,7 +2592,7 @@ class ExplorerDialogPathSelector {
             this.g_pth_Settings.conditionalFavorites := pendingConditionalFavorites
             pathGui.Destroy()
         }
-        
+
         ; Helper function to split and trim text into array
         SplitAndTrim(text) {
             arr := []
@@ -2517,7 +2603,7 @@ class ExplorerDialogPathSelector {
             }
             return arr
         }
-        
+
         ; Helper function to join array into multiline text
         Join(arr) {
             text := ""
@@ -2641,12 +2727,12 @@ class ExplorerDialogPathSelector {
         ; Supported Conditions Section
         conditionsHeader := helpGui.AddText("xm y+20 " txtWStr " h20", "Supported Conditions:")
         conditionsHeader.SetFont("s10 bold underline")
-        
+
         conditionLabel1 := helpGui.AddText("xm+15 y+5 " txtWStr,  "• " ExplorerDialogPathSelector.ConditionType.DialogOwnerExe.FriendlyName)
         conditionLabel1.SetFont("s10 bold")
         conditionDesc1 := helpGui.AddText("xm+30 y+2 " txtWStr, "When the dialog window was launched by a certain program, based on the program's executable file name.")
         conditionDesc1.Move(unset, unset, WidthForMargin(winWidth, conditionDesc1, 20))
-        
+
         conditionLabel2 := helpGui.AddText("xm+15 y+10 " txtWStr, "• " ExplorerDialogPathSelector.ConditionType.CurrentDialogPath.FriendlyName)
         conditionLabel2.SetFont("s10 bold")
         conditionDesc2 := helpGui.AddText("xm+30 y+2 " txtWStr " +Wrap", "When the current path of the dialog matches a specified path you set.")
@@ -2666,7 +2752,7 @@ class ExplorerDialogPathSelector {
         valuesHeader := helpGui.AddText("xm y+20 " txtWStr " h20", "Condition Values:")
         valuesHeader.SetFont("s10 bold underline")
         helpGui.AddText("xm y+5 " txtWStr, "These let you define what will trigger the conditional favorite paths to show.")
-        
+
         ; --- Notes
         notesText := helpGui.AddText("xm y+10 " txtWStr " h20", "Notes:")
         notesText.SetFont("italic")
@@ -2781,20 +2867,20 @@ class ExplorerDialogPathSelector {
     ShowFavoritePathsGui(*) {
         ; Create the main window
         pathGui := Gui("+Resize +MinSize400x300", "Favorite Paths Manager")
-        
+
         ; Add instructions text
         pathGui.AddText(, "Enter folder paths to always show (one per line).`nSee Help button for how to set custom path display names.")
-        
+
         ; Add multi-line edit control with scrollbars
         editPaths := pathGui.AddEdit("vPaths r15 w400 Multi VScroll", "")
-        
+
         ; Create a horizontal button layout using a GroupBox
         buttonGroup := pathGui.AddGroupBox("w400 h50", "")
-        
+
         ; Add OK and Cancel buttons
         saveBtn := pathGui.AddButton("xp+20 yp+15 w80", "OK").OnEvent("Click", SavePaths)
         cancelBtn := pathGui.AddButton("x+10 yp w80", "Cancel").OnEvent("Click", (*) => pathGui.Destroy())
-        
+
         ; Populate edit control with existing paths
         if this.g_pth_settings.HasProp("favoritePaths") && this.g_pth_settings.favoritePaths.Length > 0 {
             existingPaths := ""
@@ -2803,15 +2889,15 @@ class ExplorerDialogPathSelector {
             }
             editPaths.Value := RTrim(existingPaths, "`n")
         }
-        
+
         ; Show the GUI
         pathGui.Show()
-        
+
         ; Handle saving paths
         SavePaths(*) {
             ; Get the paths from the edit control
             rawPaths := editPaths.Value
-            
+
             ; Split into array and remove empty lines
             pathArray := []
             for path in StrSplit(rawPaths, "`n", "`r") {
@@ -2826,10 +2912,10 @@ class ExplorerDialogPathSelector {
                     return
                 }
             }
-            
+
             ; Update the settings
             this.g_pth_settings.favoritePaths := pathArray
-            
+
             ; Close the GUI
             pathGui.Destroy()
         }
@@ -2930,10 +3016,10 @@ class ExplorerDialogPathSelector {
         closeButton.Focus()
     }
 
-    ; 
+    ;
     /**
      * Create a tooltip control window and return its handle
-     * @param {Integer} guiHwnd 
+     * @param {Integer} guiHwnd
      * @returns {Integer} Handle to the tooltip control
      */
     static CreateTooltipControl(guiHwnd) {
@@ -2978,10 +3064,10 @@ class ExplorerDialogPathSelector {
 
     ; Add a tooltip to a control
     /**
-     * 
+     *
      * @param {Integer} hTT Handle to the tooltip control window
      * @param {Integer} controlHwnd Handle to the control getting the tooltip
-     * @param {String} text Text of the tooltip 
+     * @param {String} text Text of the tooltip
      */
     static AddTooltipToControl(hTT, controlHwnd, text) {
         ; TTM_ADDTOOLW - Unicode version only
@@ -3031,7 +3117,7 @@ class ExplorerDialogPathSelector {
         } catch {
             ; Try/Catch just in case it takes too long, so don't bother doing anything. It's not critical.
         }
-        
+
     }
 
 
@@ -3054,7 +3140,7 @@ class ExplorerDialogPathSelector {
                     j++
                 }
                 conditionalFavoritesString .= "||"
-        
+
                 j := 0
                 for path in entry.Paths {
                     conditionalFavoritesString .= path
@@ -3179,7 +3265,7 @@ class ExplorerDialogPathSelector {
                         } else if (i = 2) { ; Condition values
                             conditionValues := StrSplit(part, "|")
                         } else { ; Paths
-                            paths := StrSplit(part, "|") 
+                            paths := StrSplit(part, "|")
                         }
                     }
                     conditionalFavorites.Push({
@@ -3192,11 +3278,11 @@ class ExplorerDialogPathSelector {
                 }
                 entryIndex++
             }
-        
+
             return conditionalFavorites
         }
         ; -------------------------------------------------------------------------
-        
+
         if FileExist(settingsFilePath) {
             ; Load each setting from the INI file
             for settingName, settingDefault in this.DefaultSettings.OwnProps() {
@@ -3208,7 +3294,7 @@ class ExplorerDialogPathSelector {
                     } else if (settingName = "conditionalFavorites") {
                         this.g_pth_settings.conditionalFavorites := ParseConditionalFavoritesString(IniRead(settingsFilePath, "Settings", "conditionalFavorites", ""))
                     }
-                    
+
                 } else {
                     this.g_pth_settings.%settingName% := IniRead(settingsFilePath, "Settings", settingName, settingDefault)
                     if (Type(settingDefault) = "Integer") {
