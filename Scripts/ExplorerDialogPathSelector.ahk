@@ -27,7 +27,6 @@ SetWorkingDir(lineDir)
 #Include Classes\Settings.ahk
 #Include Classes\clip.ahk
 #Include Functions\delaySI.ahk
-#Include Functions\notifyIfNotExist.ahk
 
 ; ------------------------------------------ INITIALIZATION ----------------------------------------------------
 
