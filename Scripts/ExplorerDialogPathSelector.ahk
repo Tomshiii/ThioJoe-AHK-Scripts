@@ -186,39 +186,17 @@ PathSelector_UpdateHotkey(newHotkey := "", previousHotkeyString := "") {
 
     if (previousHotkeyString != "") {
         try {
-            HotKey(PathSelector_AsDownHotkey(previousHotkeyString), "Off")
-            HotKey(PathSelector_AsUpHotkey(previousHotkeyString), "Off")
+            HotKey(previousHotkeyString, "Off")
         } catch Error as hotkeyUnsetErr {
             MsgBox("Error disabling previous hotkey: " hotkeyUnsetErr.Message "`n`nHotkey Attempted to Disable:`n" previousHotkeyString "`n`nWill still try to set new hotkey.")
         }
     }
 
     try {
-        ; Down: no-op marker. Up: the real action
-        ; Include 'On' option to ensure it's enabled if it had been disabled before, like changing the hotkey back again
-        HotKey(PathSelector_AsDownHotkey(newHotkey), (*) => "", "On")
-        HotKey(PathSelector_AsUpHotkey(newHotkey), DisplayDialogPathMenu, "On")
+        HotKey(newHotkey, DisplayDialogPathMenu, "On") ; Include 'On' option to ensure it's enabled if it had been disabled before, like changing the hotkey back again
     } catch Error as hotkeySetErr {
         MsgBox("Error setting hotkey: " hotkeySetErr.Message "`n`nHotkey Set To:`n" newHotkey)
     }
-}
-
-; Down marker: always forced to have ~ so it fires on PRESS even when the key is a prefix for combos
-PathSelector_AsDownHotkey(hk) {
-    hk := RegExReplace(hk, "i)\s+up$", "")
-    if !RegExMatch(hk, "^[*$<>^!+#]*~")      ; no tilde anywhere in the prefix characters
-        hk := "~" hk
-    return hk
-}
-
-PathSelector_AsUpHotkey(hk) {
-    return PathSelector_AsDownHotkey(hk) " Up"
-}
-
-; Strips " Up" and option prefixes so two hotkey strings can be compared reliably
-PathSelector_NormalizeHK(hk) {
-    hk := RegExReplace(hk, "i)\s+up$", "")
-    return RegExReplace(hk, "^[~*$]+", "")
 }
 
 ; Stores info about the settings file - Using a class instead of object so that we can dynamically set certain properties based on the file name and folder name
@@ -433,10 +411,6 @@ GetDOpusPaths() {
 
 ; Display the menu
 DisplayDialogPathMenu(thisHotkey) { ; Called via the Hotkey function, so it must accept the hotkey as its first parameter
-    ; Only proceed if the last hotkey to run was this key's own down-press marker.
-    ; If F14 & WheelUp (or any other hotkey) fired while held, A_PriorHotkey will be that instead.
-    if (PathSelector_NormalizeHK(A_PriorHotkey) != PathSelector_NormalizeHK(thisHotkey))
-        return
     UserSettings := CLSID_Objs.load("UserSettings")
     if UserSettings.Use_Thio_MButton = false || UserSettings.Use_Thio_MButton = "false"
         return
