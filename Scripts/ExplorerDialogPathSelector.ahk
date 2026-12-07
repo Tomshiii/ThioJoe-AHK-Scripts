@@ -9,7 +9,7 @@
 
 ; Set to false if you want to to not have the script automatically create an instance of the class when it is included, if you want to call the constructor manually.
 ;       You would call the class constructor manually and can pass a SystemTraySettings object to the constructor if you want to customize that.
-autoCreateInstance := false
+autoCreateInstance := true
 
 ; ---------------------------------------------------------------------------------------------------
 
@@ -1998,11 +1998,11 @@ class ExplorerDialogPathSelector {
         ExplorerDialogPathSelector.AddTooltipToControl(hTT, standardPrefixEdit.Hwnd, labelStandardEntryPrefixTooltipText)
 
         ; Set Active Suffix - Edit Box
-        ; labelActiveTabSuffix := settingsGui.AddText("xm y+10 w120 h23 +0x200", "Active Tab Suffix:")
-        ; suffixEdit := settingsGui.AddEdit("x+10 yp w200", g_settings.activeTabSuffix)
-        ; labelActiveTabSuffixTooltipText := "Text/Characters will appear to the right of the active path for each window group, if you want as a label."
-        ; AddTooltipToControl(hTT, labelActiveTabSuffix.Hwnd, labelActiveTabSuffixTooltipText)
-        ; AddTooltipToControl(hTT, suffixEdit.Hwnd, labelActiveTabSuffixTooltipText)
+        labelActiveTabSuffix := settingsGui.AddText("xm y+10 w120 h23 +0x200", "Active Tab Suffix:")
+        suffixEdit := settingsGui.AddEdit("x+10 yp w200", this.g_pth_Settings.activeTabSuffix)
+        labelActiveTabSuffixTooltipText := "Text/Characters will appear to the right of the active path for each window group, if you want as a label."
+        ExplorerDialogPathSelector.AddTooltipToControl(hTT, labelActiveTabSuffix.Hwnd, labelActiveTabSuffixTooltipText)
+        ExplorerDialogPathSelector.AddTooltipToControl(hTT, suffixEdit.Hwnd, labelActiveTabSuffixTooltipText)
 
         ; Bring up favorites setting GUI - Button
         favoritesBtn := settingsGui.AddButton("xm y+10 w120 h30", "Favorites")
@@ -2136,7 +2136,7 @@ class ExplorerDialogPathSelector {
             hotkeyEdit.Value := this.DefaultSettings.dialogMenuHotkey
             dopusPathEdit.Value := this.DefaultSettings.dopusRTPath
             prefixEdit.Value := this.DefaultSettings.activeTabPrefix
-            ;suffixEdit.Value := DefaultSettings.activeTabSuffix
+            suffixEdit.Value := this.DefaultSettings.activeTabSuffix
             useBoldTextActiveCheck := this.DefaultSettings.useBoldTextActive
             openCurrentPathCheck := this.DefaultSettings.openCurrentPath
             standardPrefixEdit.Value := this.DefaultSettings.standardEntryPrefix
@@ -2153,7 +2153,7 @@ class ExplorerDialogPathSelector {
             this.g_pth_Settings.dialogMenuHotkey := hotkeyEdit.Value
             this.g_pth_Settings.dopusRTPath := dopusPathEdit.Value
             this.g_pth_Settings.activeTabPrefix := prefixEdit.Value
-            ;g_settings.activeTabSuffix := suffixEdit.Value
+            this.g_pth_Settings.activeTabSuffix := suffixEdit.Value
             this.g_pth_Settings.useHotIfPreDetection := HotIfPreDetectCheck.Value
             this.g_pth_Settings.useBoldTextActive := useBoldTextActiveCheck.Value
             this.g_pth_Settings.openCurrentPath := openCurrentPathCheck.Value
