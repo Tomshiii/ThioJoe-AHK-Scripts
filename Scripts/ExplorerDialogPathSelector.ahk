@@ -26,6 +26,8 @@ SetWorkingDir(lineDir)
 #Include Classes\switchTo.ahk
 #Include Classes\Settings.ahk
 #Include Classes\clip.ahk
+#Include Classes\CLSID_Objs.ahk
+#Include Classes\notifyExt.ahk
 #Include Functions\delaySI.ahk
 
 ; ------------------------------------------ INITIALIZATION ----------------------------------------------------
@@ -175,7 +177,17 @@ class ExplorerDialogPathSelector {
 
         this.SetMenuTheme("AllowDark") ; Set the menu theme to follow system theme
         this.SetupSystemTray(systemTraySettingsObject, this.g_pth_Settings.hideTrayIcon)
-        this.UpdateHotkey("", "") ; Initialize the hotkey. It will use the hotkey from settings
+        try {
+            theoSett := CLSID_Objs.loadProp("UserSettings", ["Use_Thio_MButton", "Use_MButton", "alternate_MButton_Key"])
+            if theoSett["Use_Thio_MButton"] = true && theoSett["Use_MButton"] != "disabled" {
+                if theoSett["Use_Thio_MButton"] = true && theoSett["Use_MButton"] = false
+                    this.UpdateHotkey(theoSett["alternate_MButton_Key"])
+                else
+                    this.UpdateHotkey("", "") ; Initialize the hotkey. It will use the hotkey from settings
+            }
+        } catch {
+            notifyExt.showIfNotExist("thioUsersettingsError", 'Thio MButton Script', 'The proper UserSettings values either do not exist or are broken. Either wait for the settings file to generate new values or check the values for issues, then reload',, 'Windows Battery Critical',, 'bdr=Red maxW=400')
+        }
 
         ; ---------- Main Instance Handling ---------------------
         ; If setAsMainInstance is explicitly true, set this instance as the main instance
